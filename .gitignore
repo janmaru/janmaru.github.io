@@ -12,4 +12,5 @@ $RECYCLE.BIN/
 *.lnk
 .claude/settings.local.json
 errors
+_posts/todo
 __pycache__/
