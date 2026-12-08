@@ -7,8 +7,6 @@ tags: [Probability, Magic, Combinatorics, Berglas, Modeling]
 excerpt: "Any card at any number, without touching the deck. How far can probability explain David Berglas's famous trick, and where does the model only return what we put in?"
 ---
 
-<!-- DRAFT. Pending: final title and excerpt. -->
-
 Ask one spectator to name any card, and another to name any number from 1 to 52.
 The magician then shows that the named card sits exactly at that number, in a
 deck he holds in his hands. Magicians call this family of tricks ACAAN, *any card
