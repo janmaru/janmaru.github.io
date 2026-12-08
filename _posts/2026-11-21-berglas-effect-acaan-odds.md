@@ -7,7 +7,28 @@ tags: [Probability, Magic, Combinatorics, Berglas, Modeling]
 excerpt: "Any card at any number, without touching the deck. How far can probability explain David Berglas's famous trick, and where does the model only return what we put in?"
 ---
 
-<!-- DRAFT. Pending, step by step: opening (history of the trick), closing. -->
+<!-- DRAFT. Pending: final title and excerpt. -->
+
+Ask one spectator to name any card, and another to name any number from 1 to 52.
+The magician then shows that the named card sits exactly at that number, in a
+deck he holds in his hands. Magicians call this family of tricks ACAAN, *any card
+at any number*. It exists in hundreds of variants, and almost all of them hide a
+moment in which the performer touches the cards.
+
+David Berglas, a British magician born in Germany in 1926, who left for England
+as a child, is famous for a version in which the deck is reportedly not touched
+after the choices are made. He is said to have performed it from 1953 for more
+than half a century, in front of audiences that included Winston Churchill. The
+effect took his name only in the 1980s, and some card magicians call it their
+Holy Grail. The simplest explanation, a confederate in the audience, does not
+hold: Berglas always denied it, nobody ever came forward, and magicians who saw
+the trick alone with him say it worked on them too.
+
+This article does not try to guess the method. It asks a narrower question: if
+the deck is never touched, how often can one prepared deck succeed, or a few of
+them, and what changes when the spectators do not choose at random? Along the way
+it separates what mathematics proves from what the model only returns because we
+put it in.
 
 ## 1. Deck Permutations and Baseline Probability
 
@@ -376,3 +397,26 @@ the spectators. Computed by
 With five decks, memorizing one order instead of five costs about three points
 of success probability: a trade between memory and coverage, not a way to reach
 any particular percentage.
+
+## 7. What the Model Returns
+
+If the deck is never touched and the spectators choose cards and numbers
+uniformly and independently, arithmetic alone sets the ceiling: $$7.69\%$$ for
+one deck, about $$23\%$$ for three, and, with thirteen decks arranged with care,
+$$51$$ numbers out of $$52$$ for every card. No amount of practice moves that
+ceiling, so a miss with three decks, like Segal's, is the expected outcome and
+not an anomaly.
+
+Everything above the ceiling comes from assumptions. With cards chosen uniformly,
+no distribution of numbers can lift three decks above $$23.08\%$$. The larger
+gains in Section 5 appear only when the cards are not chosen uniformly, and those
+distributions are illustrations, not measurements. Whether Berglas's spectators
+chose that way, or were guided to, is a question about people and not about
+permutations, which is where Kaufman's improvisation lives.
+
+It is the lesson of
+[the captain's age](/articles/captains-age-statistical-model/) again: the model
+returns whatever the analyst puts in. There the answer of $$50$$ came from where
+the thresholds were placed. Here the probability of the trick comes from how the
+audience is assumed to choose. Probability can tell us how much of a trick it
+cannot explain, but not what explains the rest.
