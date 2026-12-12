@@ -7,7 +7,7 @@ tags: [Identity, Ulysses, SoftwareDeveloper, AIAgents, Context]
 excerpt: "What is left of a developer's identity when AI writes the code, and what Ulysses can teach us about crossing the border"
 ---
 
-![Who I am](/assets/images/identity-passport.png)
+![Who I am](/assets/images/identity-passport.png?v=2)
 
 The real question is whether we are still software engineers in the AI era, or not.
 
