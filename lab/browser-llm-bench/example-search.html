@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search by Meaning</title>
+<!-- The smallest working example of semantic search in the browser: an embedding model, a few sentences, a query. -->
+<style>
+  body { margin: 0; padding: 24px 16px; background: #FFFFFF; color: #2E1065; font: 16px/1.5 system-ui, sans-serif; }
+  pre { white-space: pre-wrap; background: #F3F0FA; padding: 12px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<p id="status">Loading the model…</p>
+<pre id="results"></pre>
+<script type="module">
+import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+
+const sentences = [
+  'Fine particulate matter exceeds the limits in many northern cities.',
+  'Diesel vehicle traffic is the main source of nitrogen dioxide.',
+  'Wood-burning heating weighs on winter pollution.',
+  'Low-emission zones ban older vehicles from entering.',
+  'Trees in the city absorb part of the smog.',
+  'Factories must filter the fumes from their chimneys.',
+  'Those who cycle to work breathe fewer pollutants than people think.',
+  'Rain cleans the air, but only for a few hours.',
+];
+const query = 'car';
+
+const embed = await pipeline('feature-extraction', 'Xenova/paraphrase-multilingual-MiniLM-L12-v2', { dtype: 'q8', device: 'wasm' });
+const vectors = (await embed(sentences, { pooling: 'mean', normalize: true })).tolist();  // one vector of 384 numbers per sentence
+const [q] = (await embed([query], { pooling: 'mean', normalize: true })).tolist();
+
+// Normalized vectors: the cosine similarity is just the dot product
+const score = (v) => v.reduce((s, x, i) => s + x * q[i], 0);
+const ranked = sentences.map((text, i) => ({ text, score: score(vectors[i]) })).sort((a, b) => b.score - a.score);
+
+document.getElementById('results').textContent = ranked.slice(0, 3).map((r) => `${r.score.toFixed(2)}  ${r.text}`).join('\n');
+document.getElementById('status').textContent = `Query: "${query}". The closest sentences:`;
+</script>
+</body>
+</html>

@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser LLM Bench</title>
+<!--
+  A small benchmark for language models that run inside the browser (Transformers.js, no server).
+  Same loading code as the «local model» windows of the slides (shared/gen.js): Transformers.js 3.8.1 from jsDelivr,
+  models from Hugging Face, kept in the browser cache («transformers-cache»).
+  Serve it over http(s) (GitHub Pages, or `python3 -m http.server` for a local try): from file:// the cache and WebGPU
+  do not work reliably.
+-->
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --text: #2E1065;
+    --accent: #7C3AED;
+    --accent-soft: rgba(124, 58, 237, 0.18);
+    --accent-2: #0E7490;
+    --accent-2-soft: rgba(14, 116, 144, 0.18);
+    --muted: #5B5470;
+    --surface: #F3F0FA;
+    --node: #F8F6FD;
+    --ok: #15803D;
+    --mark: #DC2626;
+    --meta: #B45309;
+    --line: #DDD6F3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 0 16px 64px; }
+  nav.tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); margin: 16px 0 24px; }
+  nav.tabs a { padding: 8px 16px; text-decoration: none; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; margin-bottom: -2px; }
+  nav.tabs a.on { color: var(--accent-2); border-bottom-color: var(--accent-2); }
+  h1 { margin: 0 0 4px; font-size: 32px; color: var(--accent-2); }
+  h2 { margin: 32px 0 8px; font-size: 20px; }
+  .sub { margin: 0 0 20px; color: var(--muted); }
+  code, .mono { font-family: ui-monospace, "Cascadia Code", Menlo, monospace; font-size: 0.9em; }
+  .card { background: var(--node); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .env { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 16px; font-size: 14px; }
+  .env b { color: var(--muted); font-weight: 600; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 16px 0; }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+  select, input[type=number] { font: inherit; font-size: 14px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  input[type=number] { width: 72px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+  button.run { background: var(--accent-2); color: var(--bg); }
+  button.ghost { background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #status { font-size: 14px; color: var(--muted); }
+  /* Loader while the benchmark runs: a spinner on the button and next to the status, and an overall progress bar */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes slide { from { background-position: 0 0; } to { background-position: 40px 0; } }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+  #status .spinner { color: var(--accent-2); }
+  .progress { display: flex; align-items: center; gap: 12px; margin: -4px 0 16px; font-size: 14px; color: var(--muted); }
+  .progress[hidden] { display: none; }
+  .progress .track { flex: 1; height: 10px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
+  .progress .fill { height: 100%; width: 0; background: var(--accent-2) repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.25) 0 10px, transparent 10px 20px); background-size: 40px 100%; animation: slide 1s linear infinite; transition: width 0.3s; }
+  .run-row td::before { content: ''; display: inline-block; width: 12px; height: 12px; border: 2px solid var(--accent-2); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .recap td { white-space: nowrap; }
+  details.answers { margin-top: 12px; }
+  details.answers summary { cursor: pointer; font-weight: 600; color: var(--accent-2); padding: 6px 0; }
+  .report tr.head td { padding-top: 16px; border-bottom: 1px solid var(--accent-2); }
+  .report tr.head b { color: var(--accent-2); font-size: 15px; }
+  .report tr.head .meta { color: var(--muted); }
+  .report td.qn { white-space: nowrap; padding-left: 20px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.c { text-align: center; }
+  .yes { color: var(--ok); font-weight: 700; }
+  .no { color: var(--mark); font-weight: 700; }
+  .run-row { background: var(--accent-2-soft); }
+  .think-tag { color: var(--meta); font-weight: 600; }
+  .ans { max-width: 420px; white-space: pre-wrap; word-break: break-word; }
+  .pick td:first-child { width: 28px; }
+  .note { font-size: 13px; color: var(--muted); }
+  ol.q { margin: 0; padding-left: 22px; }
+  ol.q li { margin: 2px 0; }
+</style>
+</head>
+<body>
+<main>
+  <nav class="tabs"><a href="index.html" class="on">LLM benchmark</a><a href="embeddings.html">Embeddings</a></nav>
+
+  <h1>Browser LLM Bench</h1>
+  <p class="sub">Small language models running inside your browser, no server. Same questions, same settings: how big, how fast, how right.</p>
+
+  <div class="card env" id="env"></div>
+
+  <h2>Models</h2>
+  <div class="scroll">
+    <table class="pick">
+      <thead><tr><th></th><th>Model</th><th>Repo</th><th class="num">Params</th><th>Reasoning</th><th class="num">Weights</th></tr></thead>
+      <tbody id="models"></tbody>
+    </table>
+  </div>
+
+  <h2>Questions</h2>
+  <ol class="q" id="questions"></ol>
+  <p class="note">Greedy decoding (always the most likely token), the same for every model. Each answer is checked automatically against the expected one.</p>
+
+  <div class="bar">
+    <label>Device
+      <select id="device">
+        <option value="wasm">WASM (CPU)</option>
+        <option value="webgpu">WebGPU (GPU)</option>
+      </select>
+    </label>
+    <label>Max answer tokens <input type="number" id="maxNew" value="64" min="8" max="512"></label>
+    <label>Thinking budget <input type="number" id="thinkMax" value="128" min="32" max="4096"></label>
+    <button class="run" id="run">▶ Run benchmark</button>
+    <button class="ghost" id="clear">Clear saved results</button>
+    <span id="status"></span>
+  </div>
+  <div class="progress" id="progress" hidden>
+    <div class="track"><div class="fill" id="fill"></div></div>
+    <span id="progressText"></span>
+  </div>
+
+  <h2>Report</h2>
+  <div class="scroll">
+    <table class="recap">
+      <thead id="recapHead"></thead>
+      <tbody id="recap"></tbody>
+    </table>
+  </div>
+  <details class="answers">
+    <summary>The answers, model by model</summary>
+    <div class="scroll">
+      <table class="report">
+        <thead><tr><th>Question</th><th class="c">Right</th><th>Answer</th><th class="num">Tokens</th><th class="num">First token (s)</th></tr></thead>
+        <tbody id="report"></tbody>
+      </table>
+    </div>
+  </details>
+  <p class="note">The summary has one line per model; under it, the answers of each model. Hover a ✓ or ✗ to read the answer. Download: size of the weights in the browser cache. Load: time to get the model ready (cold = downloaded now, warm = from the cache). First token: time from the start of the answer to the first token (in the totals, the average). Speed: generated tokens per second after the first one. Every result is saved in this browser: a model already measured with the same device and token limits is not computed again («saved»).</p>
+
+  <p class="note">The models stay in the browser cache after the first download (Chrome: DevTools → Application → Cache storage → <code>transformers-cache</code>), so a second run starts at once. Delete them from there to free the space.</p>
+</main>
+
+<script type="module">
+// The models: the three of the slides (shared/gen.js), Qwen3 also with reasoning on
+const MODELS = [
+  { id: 'smollm2-360m', name: 'SmolLM2-360M', repo: 'HuggingFaceTB/SmolLM2-360M-Instruct', dtype: 'q4f16', params: '360 M' },
+  { id: 'qwen25-05b', name: 'Qwen2.5-0.5B', repo: 'onnx-community/Qwen2.5-0.5B-Instruct', dtype: 'q4f16', params: '0.5 B' },
+  { id: 'qwen3-06b', name: 'Qwen3-0.6B', repo: 'onnx-community/Qwen3-0.6B-ONNX', dtype: 'q4f16', params: '0.6 B', think: false },
+  { id: 'qwen3-06b-think', name: 'Qwen3-0.6B', repo: 'onnx-community/Qwen3-0.6B-ONNX', dtype: 'q4f16', params: '0.6 B', think: true },
+  // From the AI by Hand release «Small language models» (1 December 2026), the ones that run on WASM with Transformers.js 3.8.1 (LFM2.5-350M, Gemma-3-1B and Qwen3-1.7B stopped while loading): off by default, they are heavier
+  { id: 'granite4-350m', name: 'Granite-4.0-350M', repo: 'onnx-community/granite-4.0-350m-ONNX-web', dtype: 'q4f16', params: '350 M', off: true },
+  { id: 'tinyllama-11b', name: 'TinyLlama-1.1B', repo: 'Xenova/TinyLlama-1.1B-Chat-v1.0', dtype: 'q4f16', params: '1.1 B', off: true },
+];
+
+// The questions: short answers, checked with a rule
+const QUESTIONS = [
+  { short: 'strawberry', text: "How many r's are in strawberry? Answer with just the number.", expect: '3',
+    check: (a) => /\b(3|three)\b/i.test(a) && !/\b(2|two|4|four)\b/i.test(a) },
+  { short: '17 × 24', text: 'What is 17 × 24? Answer with just the number.', expect: '408',
+    check: (a) => /\b408\b/.test(a.replace(/[,.](?=\d{3}\b)/g, '')) },
+  { short: 'syllogism', text: 'All bloops are razzies and all razzies are lazzies. Are all bloops lazzies? Answer yes or no.', expect: 'yes',
+    check: (a) => /^\W*yes\b/i.test(a) },
+  { short: 'capital', text: 'What is the capital of Australia? Answer with one word.', expect: 'Canberra',
+    check: (a) => /canberra/i.test(a) },
+];
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const fmt = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x) ? '–' : x.toFixed(d));
+const mean = (xs) => { const v = xs.filter((x) => x !== null && !Number.isNaN(x)); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+
+// --- Environment: what this run was measured on ---
+const env = { browser: navigator.userAgent, cores: navigator.hardwareConcurrency || '?', memory: navigator.deviceMemory ? `≥ ${navigator.deviceMemory} GB` : '?', gpu: 'not available', f16: false };
+async function readEnv() {
+  if (navigator.gpu) {
+    try {
+      const ad = await navigator.gpu.requestAdapter();
+      if (ad) {
+        const info = ad.info || (ad.requestAdapterInfo ? await ad.requestAdapterInfo() : {});
+        env.gpu = [info.vendor, info.architecture, info.description].filter(Boolean).join(' · ') || 'available';
+        env.f16 = ad.features.has('shader-f16');
+      }
+    } catch (e) { /* stays «not available» */ }
+  }
+  const box = $('env');
+  const row = (k, v) => { const d = el('div'); d.append(el('b', '', k + ': '), document.createTextNode(v)); box.append(d); };
+  row('CPU cores', String(env.cores));
+  row('Memory', env.memory);
+  row('WebGPU', env.gpu + (env.gpu !== 'not available' ? (env.f16 ? ' (fp16)' : ' (no fp16)') : ''));
+  const ua = navigator.userAgent;
+  row('Browser', (ua.match(/Edg\/[\d.]+/) || ua.match(/Firefox\/[\d.]+/) || ua.match(/Chrome\/[\d.]+/) || ua.match(/Version\/[\d.]+.*Safari/) || [ua])[0].replace('Edg/', 'Edge/'));
+  if (!navigator.gpu) $('device').querySelector('[value=webgpu]').disabled = true;
+}
+
+// --- Model list with checkboxes ---
+function drawModels() {
+  const body = $('models');
+  for (const m of MODELS) {
+    const tr = el('tr');
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = !m.off; cb.dataset.id = m.id;
+    const td0 = el('td'); td0.append(cb);
+    const reasoning = m.think === undefined ? '–' : (m.think ? 'on' : 'off');
+    tr.append(td0, el('td', '', m.name), el('td', 'mono', m.repo), el('td', 'num', m.params), el('td', m.think ? 'think-tag' : '', reasoning), el('td', 'num', m.dtype));
+    body.append(tr);
+  }
+  const ol = $('questions');
+  for (const q of QUESTIONS) { const li = el('li'); li.append(document.createTextNode(q.text + ' '), el('span', 'note', `(expected: ${q.expect})`)); ol.append(li); }
+}
+
+// --- Cache: is the model already in the browser, and how big are its weights ---
+const weightsUrl = (m) => `https://huggingface.co/${m.repo}/resolve/main/onnx/model_${m.dtype}.onnx`;
+async function inCache(m) {
+  try { return !!(await (await caches.open('transformers-cache')).match(weightsUrl(m))); } catch (e) { return false; }
+}
+async function cachedMB(m) {
+  try {
+    const cache = await caches.open('transformers-cache');
+    let bytes = 0;
+    for (const req of await cache.keys()) {
+      if (!req.url.includes(`/${m.repo}/`)) continue;
+      const res = await cache.match(req);
+      const len = Number(res.headers.get('content-length'));
+      bytes += len > 0 ? len : (await res.clone().blob()).size;
+    }
+    return bytes / 1e6;
+  } catch (e) { return null; }
+}
+
+// --- One model: in its own Web Worker (worker.js), terminated at the end, so the page never freezes and the memory is freed ---
+function benchModel(m, device, maxNew, thinkMax, onStatus, onAnswer = () => {}) {
+  return new Promise(async (resolve, reject) => {
+    const dtype = dtypeFor(m, device);
+    const cold = !(await inCache({ ...m, dtype }));
+    const label = `${m.name}${m.think ? ' (thinking)' : ''}`;
+    const r = { m, device, dtype, cold, load: null, mb: null, answers: [] };
+    const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
+    const stop = (err) => { worker.terminate(); err ? reject(err) : resolve(r); };
+    worker.onerror = (e) => { e.preventDefault(); stop(new Error(e.message || 'the worker stopped (out of memory?)')); };
+    worker.onmessageerror = () => stop(new Error('bad message from the worker'));
+    worker.onmessage = async ({ data }) => {
+      if (data.type === 'status') onStatus(`${label}: ${data.text}`);
+      else if (data.type === 'loaded') r.load = data.load;
+      else if (data.type === 'answer') {
+        const q = QUESTIONS[data.i];
+        const raw = data.raw;
+        const unfinished = !!m.think && raw.includes('<think>') && !raw.includes('</think>');
+        const answer = raw.replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
+        onAnswer();
+        r.answers.push({
+          q, answer: unfinished ? '' : answer, thought: m.think ? (raw.match(/<think>([\s\S]*?)(<\/think>|$)/) || [, ''])[1].trim() : '',
+          ok: !unfinished && q.check(answer), unfinished, tokens: data.tokens, thinkTokens: data.thinkTokens || 0, ttft: data.ttft, tps: data.tps,
+        });
+      } else if (data.type === 'done') { r.mb = await cachedMB(m); stop(); }
+      else if (data.type === 'error') stop(new Error(data.message));
+    };
+    onStatus(`${label}: loading`);
+    worker.postMessage({ repo: m.repo, dtype, device, think: m.think, maxNew, thinkMax, questions: QUESTIONS.map((q) => q.text) });
+  });
+}
+
+// --- Result cache: every measure is kept in this browser, keyed by model and settings ---
+// A model already measured with the same settings is not computed again (the row says «saved»), and a crash or a
+// reload does not lose anything. «Clear saved results» empties the cache, to measure everything again.
+const CACHE_KEY = 'browser-llm-bench-cache';
+const dtypeFor = (m, device) => (device === 'webgpu' && !env.f16 && m.dtype === 'q4f16' ? 'q4' : m.dtype);  // no fp16 on the GPU: plain 4-bit
+const keyOf = (m, device, maxNew, thinkMax) => [m.id, device, dtypeFor(m, device), maxNew, m.think ? thinkMax : ''].join('|');
+const pack = (r) => ({ ...r, m: r.m.id, answers: r.answers.map((a) => ({ ...a, q: QUESTIONS.indexOf(a.q) })) });
+const unpack = (r) => { const m = MODELS.find((x) => x.id === r.m); const answers = r.answers.map((a) => ({ ...a, q: QUESTIONS[a.q] })); return m && answers.every((a) => a.q) ? { ...r, m, answers } : null; };
+function readCache() {
+  try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); return { results: c.results || {}, last: c.last || [] }; }
+  catch (e) { return { results: {}, last: [] }; }
+}
+function writeCache(c) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch (e) { /* storage blocked: results stay on the page only */ }
+}
+function cacheGet(key) { const p = readCache().results[key]; return p ? unpack(p) : null; }
+function cachePut(key, r) { const c = readCache(); c.results[key] = pack(r); if (!c.last.includes(key)) c.last.push(key); writeCache(c); }
+function startRun() { const c = readCache(); c.last = []; writeCache(c); }
+function lastRun() {
+  const c = readCache();
+  try {  // results saved by the first version of the page (a plain list, default token limits 64 and 512): moved into the cache
+    const old = JSON.parse(localStorage.getItem('browser-llm-bench-results') || '[]');
+    if (old.length) {
+      c.last = [];
+      for (const p of old) { const r = unpack(p); if (r) { const k = keyOf(r.m, r.device, 64, 512); c.results[k] = p; c.last.push(k); } }
+      writeCache(c);
+      localStorage.removeItem('browser-llm-bench-results');
+    }
+  } catch (e) { /* nothing to move */ }
+  return c.last.map((k) => c.results[k] && unpack(c.results[k])).filter(Boolean);
+}
+
+// --- Tables ---
+// The summary: one line per model, fits in one screen
+function drawRecapHead() {
+  const tr = el('tr');
+  tr.append(el('th', '', 'Model'), el('th', '', 'Reasoning'), el('th', '', 'Device'), el('th', 'num', 'Download (MB)'), el('th', 'num', 'Load (s)'),
+    ...QUESTIONS.map((q) => el('th', 'c', q.short)), el('th', 'num', 'Score'), el('th', 'num', 'First token (s)'), el('th', 'num', 'Speed (tok/s)'));
+  $('recapHead').replaceChildren(tr);
+}
+function recapRow(r) {
+  const tr = el('tr');
+  const name = el('td', '', r.m.name);
+  if (r.saved) name.append(el('span', 'note', ' saved'));
+  tr.append(name, el('td', r.m.think ? 'think-tag' : '', r.m.think === undefined ? '–' : (r.m.think ? 'on' : 'off')),
+    el('td', '', `${r.device === 'webgpu' ? 'WebGPU' : 'WASM'} · ${r.dtype}`), el('td', 'num', fmt(r.mb, 0)),
+    el('td', 'num', `${fmt(r.load)} ${r.cold ? 'cold' : 'warm'}`));
+  for (const a of r.answers) { const td = el('td', 'c ' + (a.ok ? 'yes' : 'no'), a.ok ? '✓' : '✗'); td.title = a.unfinished ? 'thinking budget ran out' : a.answer; tr.append(td); }
+  tr.append(el('td', 'num', `${r.answers.filter((a) => a.ok).length}/${QUESTIONS.length}`),
+    el('td', 'num', fmt(mean(r.answers.map((a) => a.ttft)), 2)), el('td', 'num', fmt(mean(r.answers.map((a) => a.tps)))));
+  return tr;
+}
+const show = (r) => { $('recap').append(recapRow(r)); $('report').append(...modelBlock(r)); };
+
+// One block per model: a line with the totals, then one line per answer
+const COLS = 5;
+function modelBlock(r) {
+  const head = el('tr', 'head');
+  const td = el('td'); td.colSpan = COLS;
+  const score = r.answers.filter((a) => a.ok).length;
+  const meta = [
+    `${r.device === 'webgpu' ? 'WebGPU' : 'WASM'} ${r.dtype}`,
+    `${fmt(r.mb, 0)} MB`,
+    `load ${fmt(r.load)} s (${r.cold ? 'cold' : 'warm'})`,
+    `score ${score}/${QUESTIONS.length}`,
+    `first token ${fmt(mean(r.answers.map((a) => a.ttft)), 2)} s`,
+    `${fmt(mean(r.answers.map((a) => a.tps)))} tok/s`,
+    ...(r.m.think ? [`${r.answers.reduce((n, a) => n + (a.thinkTokens || 0), 0)} of ${r.answers.reduce((n, a) => n + a.tokens, 0)} tokens spent thinking`] : []),
+  ].join(' · ');
+  td.append(el('b', '', r.m.name), r.m.think !== undefined ? el('span', r.m.think ? 'think-tag' : 'meta', r.m.think ? ' · reasoning on' : ' · reasoning off') : '',
+    el('span', 'meta', ' · ' + meta), r.saved ? el('span', 'note', ' · saved') : '');
+  head.append(td);
+  const rows = r.answers.map((a) => {
+    const tr = el('tr');
+    const ans = el('td', 'ans', a.unfinished ? '(thinking budget ran out before the answer)' : a.answer || '(empty)');
+    if (a.thought) ans.title = 'Thinking: ' + a.thought;
+    tr.append(el('td', 'qn', a.q.short), el('td', 'c ' + (a.ok ? 'yes' : 'no'), a.ok ? '✓' : '✗'), ans,
+      el('td', 'num', a.thinkTokens ? `${a.tokens} (${a.thinkTokens} thinking)` : String(a.tokens)), el('td', 'num', fmt(a.ttft, 2)));
+    return tr;
+  });
+  return [head, ...rows];
+}
+
+let results = [];
+
+// --- Run ---
+$('run').addEventListener('click', async () => {
+  const chosen = [...document.querySelectorAll('#models input:checked')].map((cb) => MODELS.find((m) => m.id === cb.dataset.id));
+  if (!chosen.length) { $('status').textContent = 'Choose at least one model.'; return; }
+  const device = $('device').value;
+  const maxNew = Math.max(8, Number($('maxNew').value) || 64);
+  const thinkMax = Math.max(32, Number($('thinkMax').value) || 128);
+  $('run').disabled = $('clear').disabled = true;
+  // Loader: the button turns into «Running…», the status has a spinner, the bar counts the answers of all models
+  const started = performance.now();
+  const total = chosen.length * QUESTIONS.length;
+  let answered = 0, current = 0;
+  const progress = () => {
+    $('fill').style.width = `${Math.max(2, (answered / total) * 100)}%`;
+    $('progressText').textContent = `model ${current} of ${chosen.length} · ${answered} of ${total} answers · ${Math.round((performance.now() - started) / 1000)} s`;
+  };
+  const setStatus = (text) => { $('status').replaceChildren(el('span', 'spinner'), document.createTextNode(text)); progress(); };
+  $('run').replaceChildren(el('span', 'spinner'), document.createTextNode('Running…'));
+  $('progress').hidden = false;
+  const clock = setInterval(progress, 1000);  // the seconds keep moving even while a model computes
+  results = [];
+  startRun();
+  $('recap').replaceChildren(); $('report').replaceChildren();
+  for (const m of chosen) {
+    current++;
+    setStatus(`${m.name}${m.think ? ' (thinking)' : ''}: starting`);
+    const live = el('tr', 'run-row'); const cell = el('td', '', `${m.name}${m.think ? ' (thinking)' : ''}: running…`); cell.colSpan = 8 + QUESTIONS.length; live.append(cell);
+    $('recap').append(live);
+    const key = keyOf(m, device, maxNew, thinkMax);
+    const saved = cacheGet(key);
+    if (saved) {  // already measured with these settings: no need to compute it again
+      results.push({ ...saved, saved: true });
+      cachePut(key, saved);
+      answered += QUESTIONS.length; progress();
+      live.remove(); show(results.at(-1));
+      continue;
+    }
+    try {
+      const before = answered;
+      const r = await benchModel(m, device, maxNew, thinkMax, (s) => { setStatus(s); cell.textContent = s; }, () => { answered++; progress(); });
+      answered = before + QUESTIONS.length;
+      results.push(r);
+      cachePut(key, r);
+      live.remove(); show(r);
+    } catch (e) {
+      cell.textContent = `${m.name}${m.think ? ' (thinking)' : ''}: stopped, ${e.message || e}`;
+      cell.className = 'no';
+      live.className = '';
+      answered = Math.ceil(answered / QUESTIONS.length) * QUESTIONS.length;  // a stopped model counts as done for the bar
+    }
+  }
+  clearInterval(clock);
+  $('progress').hidden = true;
+  $('run').textContent = '▶ Run benchmark';
+  $('status').textContent = `Done in ${Math.round((performance.now() - started) / 1000)} s.`;
+  $('run').disabled = $('clear').disabled = false;
+});
+$('clear').addEventListener('click', () => {
+  try { localStorage.removeItem(CACHE_KEY); } catch (e) { /* nothing saved */ }
+  results = [];
+  $('recap').replaceChildren(); $('report').replaceChildren();
+  $('status').textContent = 'Saved results cleared: the next run measures every model again.';
+});
+drawModels();
+drawRecapHead();
+results = lastRun();
+if (results.length) {
+  results.forEach(show);
+  $('status').textContent = 'Results of the last run, saved in this browser.';
+}
+readEnv();
+window.benchResults = () => results;  // for automated checks
+</script>
+</body>
+</html>

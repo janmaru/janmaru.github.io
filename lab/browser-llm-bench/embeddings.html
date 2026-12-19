@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Embedding Lab</title>
+<!--
+  Embedding models in the browser (Transformers.js 3.8.1, no server): the model turns each text into a vector,
+  and texts with a similar meaning get vectors that point the same way. Three parts: the distance matrix between
+  words or sentences, the search by meaning, the measures (size, load time, time to embed).
+  The model runs in a Web Worker (embed-worker.js), so the page never freezes. Serve it over http(s), like index.html.
+-->
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --text: #2E1065;
+    --accent: #7C3AED;
+    --accent-2: #0E7490;
+    --accent-2-soft: rgba(14, 116, 144, 0.18);
+    --muted: #5B5470;
+    --surface: #F3F0FA;
+    --node: #F8F6FD;
+    --line: #DDD6F3;
+    --meta: #B45309;
+    --mark: #DC2626;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 0 16px 64px; }
+  nav.tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); margin: 16px 0 24px; }
+  nav.tabs a { padding: 8px 16px; text-decoration: none; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; margin-bottom: -2px; }
+  nav.tabs a.on { color: var(--accent-2); border-bottom-color: var(--accent-2); }
+  h1 { margin: 0 0 4px; font-size: 32px; color: var(--accent-2); }
+  h2 { margin: 32px 0 8px; font-size: 20px; }
+  .sub { margin: 0 0 20px; color: var(--muted); }
+  .note { font-size: 13px; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 12px 0; }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+  select, input[type=text], textarea { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  textarea { width: 100%; min-height: 120px; resize: vertical; }
+  input[type=text] { min-width: 240px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; background: var(--accent-2); color: var(--bg); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #status { font-size: 14px; color: var(--muted); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; color: var(--accent-2); }
+  .card { background: var(--node); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; font-size: 14px; }
+  .card b { color: var(--muted); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  table.matrix { border-collapse: separate; border-spacing: 3px; font-size: 14px; }
+  table.matrix th { font-weight: 600; color: var(--muted); padding: 4px 8px; white-space: nowrap; }
+  table.matrix thead th { writing-mode: vertical-rl; transform: rotate(180deg); text-align: left; max-height: 160px; }
+  table.matrix tbody th { text-align: right; }
+  table.matrix td { width: 56px; height: 40px; text-align: center; border-radius: 6px; font-variant-numeric: tabular-nums; }
+  table.matrix td.self { background: var(--surface); color: var(--muted); }
+  .hits { list-style: none; padding: 0; margin: 8px 0 0; }
+  .hits li { display: grid; grid-template-columns: 56px 160px 1fr; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .hits .score { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .hits .track { height: 10px; border-radius: 5px; background: var(--surface); overflow: hidden; }
+  .hits .fill { height: 100%; background: var(--accent-2); }
+  .hits li:first-child { font-weight: 600; }
+  .hits li:first-child .fill { background: var(--meta); }
+  .searchbox { display: flex; gap: 8px; margin: 12px 0 8px; }
+  .searchbox input { flex: 1; font: inherit; font-size: 18px; padding: 10px 14px; border: 2px solid var(--accent-2); border-radius: 10px; color: var(--text); background: var(--bg); }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .examples button { background: var(--surface); color: var(--text); border: 1px solid var(--line); font-weight: 500; font-size: 13px; padding: 4px 10px; border-radius: 14px; }
+  details.text { margin: 8px 0; }
+  details.text summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+  details.text textarea { margin-top: 8px; min-height: 200px; }
+  @media (max-width: 640px) { .hits li { grid-template-columns: 48px 1fr; } .hits .track { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <nav class="tabs"><a href="index.html">LLM benchmark</a><a href="embeddings.html" class="on">Embeddings</a></nav>
+
+  <h1>Embedding Lab</h1>
+  <p class="sub">An embedding model doesn't write anything: it turns each text into a vector of numbers. Texts with a similar meaning get vectors that point the same way. Here you can see how close they are.</p>
+
+  <div class="bar">
+    <label>Model
+      <select id="model">
+        <option value="multi">paraphrase-multilingual-MiniLM-L12-v2 · many languages · about 118 MB</option>
+        <option value="en">all-MiniLM-L6-v2 · English only · about 23 MB</option>
+      </select>
+    </label>
+    <span id="status"></span>
+  </div>
+  <div class="card" id="measures">Pick a model and press a button: it downloads once, then stays in the browser cache.</div>
+
+  <h2>Distance matrix</h2>
+  <p class="note">One word or sentence per line. Each cell is the cosine similarity of two texts: 1 = same direction, 0 = unrelated. The darker, the closer.</p>
+  <textarea id="items">car
+vehicle
+diesel
+bicycle
+banana
+macchina</textarea>
+  <div class="bar"><button id="matrixBtn">▶ Compute the matrix</button></div>
+  <div class="scroll"><table class="matrix" id="matrix"></table></div>
+
+  <h2>Search by meaning</h2>
+  <p class="note">Ask a question: it is compared with every sentence of the text, and the closest come first. No word has to match.</p>
+  <div class="searchbox">
+    <input type="search" id="query" value="Who died in the war?" placeholder="Ask something about the text…" aria-label="Search the text">
+    <button id="searchBtn">▶ Search</button>
+  </div>
+  <div class="examples" id="examples"></div>
+  <details class="text">
+    <summary>The text: the Gettysburg Address, Abraham Lincoln, 1863 (<a href="https://en.wikipedia.org/wiki/Gettysburg_Address" target="_blank" rel="noopener">source</a>). One sentence per line, you can change it.</summary>
+    <textarea id="docs">Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal.
+Now we are engaged in a great civil war, testing whether that nation, or any nation so conceived and so dedicated, can long endure.
+We are met on a great battle-field of that war.
+We have come to dedicate a portion of that field, as a final resting place for those who here gave their lives that that nation might live.
+It is altogether fitting and proper that we should do this.
+But, in a larger sense, we can not dedicate, we can not consecrate, we can not hallow this ground.
+The brave men, living and dead, who struggled here, have consecrated it, far above our poor power to add or detract.
+The world will little note, nor long remember what we say here, but it can never forget what they did here.
+It is for us the living, rather, to be dedicated here to the unfinished work which they who fought here have thus far so nobly advanced.
+It is rather for us to be here dedicated to the great task remaining before us, that this nation, under God, shall have a new birth of freedom, and that government of the people, by the people, for the people, shall not perish from the earth.</textarea>
+  </details>
+  <ul class="hits" id="hits"></ul>
+</main>
+
+<script type="module">
+const MODELS = {
+  multi: { name: 'paraphrase-multilingual-MiniLM-L12-v2', repo: 'Xenova/paraphrase-multilingual-MiniLM-L12-v2', dtype: 'q8' },
+  en: { name: 'all-MiniLM-L6-v2', repo: 'Xenova/all-MiniLM-L6-v2', dtype: 'q8' },
+};
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const lines = (id) => $(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);  // normalized vectors: cosine = dot product
+
+// Size of the weights in the browser cache, as in the benchmark
+async function cachedMB(repo) {
+  try {
+    const cache = await caches.open('transformers-cache');
+    let bytes = 0;
+    for (const req of await cache.keys()) {
+      if (!req.url.includes(`/${repo}/`)) continue;
+      const res = await cache.match(req);
+      const len = Number(res.headers.get('content-length'));
+      bytes += len > 0 ? len : (await res.clone().blob()).size;
+    }
+    return bytes / 1e6;
+  } catch (e) { return null; }
+}
+
+// One worker per model: changing model terminates the old one and frees its memory
+let worker = null, ready = null, current = null, nextId = 0;
+const waiting = new Map();
+const measures = { load: null, mb: null, lastMs: null, lastN: 0 };
+function busy(text) { $('status').replaceChildren(el('span', 'spinner'), document.createTextNode(text)); $('matrixBtn').disabled = $('searchBtn').disabled = $('model').disabled = true; }
+function idle(text) { $('status').textContent = text; $('matrixBtn').disabled = $('searchBtn').disabled = $('model').disabled = false; }
+function showMeasures() {
+  const m = MODELS[current];
+  const box = $('measures');
+  box.replaceChildren();
+  const item = (k, v) => { box.append(el('b', '', k + ': '), document.createTextNode(v + '   ')); };
+  item('Model', m.name);
+  item('Weights', measures.mb ? `${measures.mb.toFixed(0)} MB (${m.dtype})` : '–');
+  item('Load', measures.load !== null ? `${measures.load.toFixed(1)} s` : '–');
+  if (measures.lastN) item('Last embedding', `${measures.lastN} texts in ${(measures.lastMs / 1000).toFixed(2)} s`);
+}
+function load(key) {
+  if (current === key && ready) return ready;
+  if (worker) worker.terminate();
+  current = key;
+  Object.assign(measures, { load: null, mb: null, lastMs: null, lastN: 0 });
+  const m = MODELS[key];
+  worker = new Worker(new URL('embed-worker.js', import.meta.url), { type: 'module' });
+  ready = new Promise((resolve, reject) => {
+    worker.onerror = (e) => { e.preventDefault(); reject(new Error(e.message || 'the worker stopped')); };
+    worker.onmessage = async ({ data }) => {
+      if (data.type === 'status') busy(data.text);
+      else if (data.type === 'loaded') { measures.load = data.load; measures.mb = await cachedMB(m.repo); showMeasures(); resolve(); }
+      else if (data.type === 'vectors') { waiting.get(data.id)?.resolve(data); waiting.delete(data.id); }
+      else if (data.type === 'error') { for (const w of waiting.values()) w.reject(new Error(data.message)); waiting.clear(); reject(new Error(data.message)); }
+    };
+  });
+  ready.catch(() => { ready = null; });
+  busy('Loading the model…');
+  worker.postMessage({ type: 'load', repo: m.repo, dtype: m.dtype });
+  return ready;
+}
+async function embed(texts) {
+  await load($('model').value);
+  busy(`Embedding ${texts.length} texts…`);
+  const id = nextId++;
+  const res = await new Promise((resolve, reject) => { waiting.set(id, { resolve, reject }); worker.postMessage({ type: 'embed', id, texts }); });
+  measures.lastMs = res.ms; measures.lastN = texts.length;
+  showMeasures();
+  return res.vectors;
+}
+
+// Distance matrix: a grid of cosine similarities, the closer the darker
+async function matrix() {
+  const items = lines('items');
+  if (items.length < 2) { idle('Write at least two lines.'); return; }
+  try {
+    const v = await embed(items);
+    const t = $('matrix');
+    const head = el('tr'); head.append(el('th'));
+    items.forEach((s) => head.append(el('th', '', s)));
+    const thead = el('thead'); thead.append(head);
+    const body = el('tbody');
+    items.forEach((s, i) => {
+      const tr = el('tr'); tr.append(el('th', '', s));
+      items.forEach((_, j) => {
+        const sim = dot(v[i], v[j]);
+        const td = el('td', i === j ? 'self' : '', sim.toFixed(2));
+        if (i !== j) {
+          const a = Math.max(0, Math.min(1, sim));
+          td.style.background = `color-mix(in srgb, var(--accent-2) ${Math.round(a * 100)}%, var(--bg))`;
+          td.style.color = a > 0.5 ? 'var(--bg)' : 'var(--text)';
+        }
+        td.title = `${s} ↔ ${items[j]}: ${sim.toFixed(3)}`;
+        tr.append(td);
+      });
+      body.append(tr);
+    });
+    t.replaceChildren(thead, body);
+    idle('Done.');
+  } catch (e) { idle('Error: ' + (e.message || e)); }
+}
+
+// Search: the query against every sentence, the closest first
+async function search() {
+  const docs = lines('docs');
+  const q = $('query').value.trim();
+  if (!q || !docs.length) { idle('Write a query and at least one sentence.'); return; }
+  try {
+    const v = await embed([q, ...docs]);
+    const ranked = docs.map((text, i) => ({ text, score: dot(v[0], v[i + 1]) })).sort((a, b) => b.score - a.score);
+    const max = Math.max(...ranked.map((r) => r.score), 0.01);
+    $('hits').replaceChildren(...ranked.map((r) => {
+      const li = el('li');
+      const track = el('div', 'track'); const fill = el('div', 'fill'); fill.style.width = `${Math.max(0, r.score / max) * 100}%`; track.append(fill);
+      li.append(el('span', 'score', r.score.toFixed(2)), track, el('span', '', r.text));
+      return li;
+    }));
+    idle('Done.');
+  } catch (e) { idle('Error: ' + (e.message || e)); }
+}
+
+$('matrixBtn').addEventListener('click', matrix);
+$('searchBtn').addEventListener('click', search);
+$('query').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+// Example questions: one click fills the box and searches
+for (const q of ['Who died in the war?', 'When was the country founded?', 'A cemetery for the soldiers', 'Democracy will survive', 'Nobody will remember this speech']) {
+  const b = el('button', '', q); b.type = 'button';
+  b.addEventListener('click', () => { $('query').value = q; search(); });
+  $('examples').append(b);
+}
+$('model').addEventListener('change', () => { $('matrix').replaceChildren(); $('hits').replaceChildren(); $('measures').textContent = 'Model changed: press a button to load it.'; idle(''); });
+</script>
+</body>
+</html>
