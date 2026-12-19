@@ -34,7 +34,7 @@ console.log(tokenizer.batch_decode(answer, { skip_special_tokens: true })[0]);
 </script>
 ```
 
-The answer: *The number of "r"s in the word "strawberry" is 2.* Wrong, of course, and for the reason explained in [How many r's in strawberry?](https://janmaru.github.io/articles/how-many-rs-in-strawberry/). But it runs entirely in your browser. You can try it here: [example.html](/lab/browser-llm-bench/example.html).
+The answer: *The number of "r"s in the word "strawberry" is 2.* Wrong, of course, and for the reason explained in [How many r's in strawberry?](https://janmaru.github.io/articles/how-many-rs-in-strawberry/). But it runs entirely in your browser.
 
 What each line does:
 
