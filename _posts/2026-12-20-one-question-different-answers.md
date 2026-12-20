@@ -70,7 +70,7 @@ Two points. First, heating does not change the ranking. The most probable token 
 
 ## The die in the browser
 
-We can do a simple experiment with a small model that runs in a browser, in the [Temperature Lab](/lab/browser-llm-bench/temperature.html). Same question, same model ("Invent a name for a cat. Answer with just the name."): only the temperature changes. At 0, press Answer twice and you get the same name. At 1, a different name every time.
+We can do a simple experiment with a small model that runs in a browser, in the [Temperature Lab](/lab/temperature/index.html). Same question, same model ("Invent a name for a cat. Answer with just the name."): only the temperature changes. At 0, press Answer twice and you get the same name. At 1, a different name every time.
 
 Push it further: SmolLM2-360M at temperature 1.5 produces noise ("hed can v … intervene"). Almost every token was not the most likely one. The first token's top candidate has barely 3%, and the token actually drawn less than 0.1%: the distribution is so flat that the tail of thousands of rare tokens wins, and from there the text goes off track. That's why temperature is not raised at random, and why apps cut the tail (top-p: they keep only the tokens that together make 90-95% of the probability).
 
