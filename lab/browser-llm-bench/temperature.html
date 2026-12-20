@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Temperature Lab</title>
+<!--
+  The demo of the slide «The die in the browser» (question 6 of the deck ai-afraid-to-ask) as a page of its own:
+  a small LLM runs in the browser (Transformers.js 3.8.1, WASM, no server) and writes one token at a time.
+  At temperature 0 it always takes the most likely token; above 0 it draws each token at random, weighted by the
+  probabilities recomputed at that temperature. A token that was not the most likely has an amber border;
+  a click on a token shows its candidates. Same step as shared/gen.js.
+  The model runs in a Web Worker, written inline below and started from a Blob: one file, which also opens from disk
+  (file://), where the browser cache does not work and the model downloads again at every visit.
+-->
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --text: #2E1065;
+    --accent: #7C3AED;
+    --accent-2: #0E7490;
+    --accent-2-soft: rgba(14, 116, 144, 0.18);
+    --muted: #5B5470;
+    --surface: #F3F0FA;
+    --node: #F8F6FD;
+    --line: #DDD6F3;
+    --meta: #B45309;
+    --amber: #D97706;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { margin: 0 0 4px; font-size: 32px; color: var(--accent-2); }
+  .sub { margin: 0 0 20px; color: var(--muted); max-width: 70ch; }
+  .note { font-size: 13px; color: var(--muted); }
+  .win { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--node); }
+  .head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--line); font-size: 14px; }
+  .head label { display: inline-flex; gap: 6px; align-items: center; }
+  select { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .where { color: var(--accent-2); font-family: ui-monospace, monospace; font-size: 13px; }
+  textarea { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 14px; font: inherit; font-size: 18px; color: var(--text); background: var(--bg); resize: vertical; min-height: 56px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  button { font: inherit; font-weight: 600; border: 2px solid var(--accent-2); border-radius: 8px; padding: 7px 16px; cursor: pointer; background: var(--accent-2); color: var(--bg); }
+  button.ghost { background: var(--bg); color: var(--accent-2); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .temp { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; }
+  .temp input { width: 180px; accent-color: var(--accent-2); }
+  .temp b { min-width: 2.2em; font-variant-numeric: tabular-nums; color: var(--accent-2); }
+  #status { font-size: 14px; color: var(--muted); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; color: var(--accent-2); }
+  .body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 14px; background: var(--bg); min-height: 220px; }
+  .said { font-size: 20px; line-height: 1.5; white-space: pre-wrap; max-height: 9em; overflow-y: auto; margin-bottom: 12px; }
+  .said span { cursor: pointer; border-radius: 4px; }
+  .said span.drawn { box-shadow: inset 0 -3px 0 var(--amber); }
+  .said span.on { background: var(--accent-2-soft); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 12em; overflow-y: auto; }
+  .chips span { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.1; padding: 4px 7px; border: 2px solid var(--accent-2); border-radius: 8px; background: var(--accent-2-soft); cursor: pointer; }
+  .chips span b { font-weight: 600; white-space: pre; }
+  .chips span i { font-style: normal; font-size: 11px; color: var(--accent-2); font-family: ui-monospace, monospace; }
+  .chips span.drawn { border-color: var(--amber); }
+  .chips span.end { background: var(--bg); border-style: dashed; }
+  .chips span.on { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .cands { border-left: 1px solid var(--line); padding-left: 16px; font-size: 14px; }
+  .cands h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
+  .c { display: grid; grid-template-columns: 7em 1fr 4.2em; gap: 8px; align-items: center; padding: 3px 0; }
+  .c code { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .c .track { height: 10px; border-radius: 5px; background: var(--surface); overflow: hidden; }
+  .c .fill { height: 100%; background: var(--accent-2); }
+  .c .p { text-align: right; font-variant-numeric: tabular-nums; }
+  .c.chosen { font-weight: 700; }
+  .c.chosen .fill { background: var(--amber); }
+  .empty { color: var(--muted); font-size: 14px; }
+  .legend { margin-top: 12px; }
+  .legend .sw { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--amber); border-radius: 4px; vertical-align: -2px; margin-right: 4px; }
+  @media (max-width: 760px) { .body { grid-template-columns: 1fr; } .cands { border-left: 0; border-top: 1px solid var(--line); padding: 12px 0 0; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Temperature Lab</h1>
+  <p class="sub">Same question, same model: only the temperature changes. At 0 the model always takes the most likely token, so you get the same answer every time. Above 0 it draws each token at random, weighted by the probabilities: press Answer a few times and the answer changes.</p>
+
+  <div class="win">
+    <div class="head">
+      <label for="model">Model <select id="model"></select></label>
+      <span class="where">in the browser, no server</span>
+    </div>
+    <textarea id="prompt" rows="1">Invent a name for a cat. Answer with just the name.</textarea>
+    <div class="actions">
+      <button id="get" class="ghost"></button>
+      <button id="run" disabled>▶ Answer</button>
+      <label class="temp" for="temp">Temperature <input id="temp" type="range" min="0" max="1.5" step="0.1" value="1"><b id="tv">1.0</b></label>
+      <span id="status"></span>
+    </div>
+    <div class="body">
+      <div>
+        <div class="said" id="said"></div>
+        <div class="chips" id="chips"></div>
+      </div>
+      <div class="cands" id="cands"><p class="empty">Click a token to see its candidates.</p></div>
+    </div>
+  </div>
+
+  <p class="note legend"><span class="sw"></span>Amber border: the token was drawn, it was not the most likely. The candidates show the probabilities at the chosen temperature (at 0, those at temperature 1).</p>
+  <p class="note">The model downloads on first use and then stays in the browser cache. It runs on the CPU (WASM), with up to 40 tokens per answer. Try SmolLM2-360M at temperature 1.5: the distribution gets so flat that rare tokens win, and the text goes off track.</p>
+</main>
+
+<script type="text/plain" id="worker-src">
+// The worker: runs the model in its own thread, so the page never freezes while the model computes. It is inline
+// (started from a Blob), so the page is one file and also works when opened from disk (file://).
+// The page starts a new worker for every model and terminates it when the model changes: that frees the memory.
+// In:  { type: 'load', repo, dtype } · { type: 'run', prompt, temp, think, maxNew }
+// Out: { type: 'progress', loaded } · { type: 'ready' } · { type: 'token', text, id, top, end, cands: [[text, p, id], …] }
+//      · { type: 'done' } · { type: 'error', message }
+const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+const TOP = 5;
+let lib, tokenizer, model;
+
+// One step, as in shared/gen.js: probabilities (softmax of the scores divided by the temperature) of the TOP most
+// likely tokens and the chosen token: the most likely at temperature 0, otherwise drawn at random with those probabilities
+const step = (logits, temp) => {
+  const d = logits.data;
+  const t = temp > 0 ? temp : 1;  // at 0 the candidates show the probabilities at temperature 1
+  let max = -Infinity;
+  for (let i = 0; i < d.length; i++) if (d[i] > max) max = d[i];
+  let sum = 0;
+  for (let i = 0; i < d.length; i++) sum += Math.exp((d[i] - max) / t);
+  const prob = (i) => Math.exp((d[i] - max) / t) / sum;
+  const best = [];
+  for (let i = 0; i < d.length; i++) {
+    if (best.length < TOP || d[i] > best[best.length - 1][1]) {
+      best.push([i, d[i]]);
+      best.sort((a, b) => b[1] - a[1]);
+      if (best.length > TOP) best.pop();
+    }
+  }
+  let chosen = best[0][0];
+  if (temp > 0) {
+    let r = Math.random() * sum;
+    for (let i = 0; i < d.length; i++) { r -= Math.exp((d[i] - max) / t); if (r <= 0) { chosen = i; break; } }
+  }
+  return { cands: best.map(([id]) => [id, prob(id)]), chosen, p: prob(chosen), top: best[0][0], d };
+};
+
+self.onmessage = async ({ data: job }) => {
+  try {
+    if (job.type === 'load') {
+      lib = await import(LIB);
+      const files = {};
+      tokenizer = await lib.AutoTokenizer.from_pretrained(job.repo);
+      model = await lib.AutoModelForCausalLM.from_pretrained(job.repo, {
+        dtype: job.dtype, device: 'wasm',
+        progress_callback: (e) => {
+          if (e.status === 'progress' && e.total) {
+            files[e.file] = e.loaded;
+            self.postMessage({ type: 'progress', loaded: Object.values(files).reduce((s, n) => s + n, 0) });
+          }
+        },
+      });
+      self.postMessage({ type: 'ready' });
+      return;
+    }
+    if (job.type === 'run') {
+      const opts = { tokenize: false, add_generation_prompt: true };
+      if (job.think !== undefined) opts.enable_thinking = job.think;
+      const enc = tokenizer(tokenizer.apply_chat_template([{ role: 'user', content: job.prompt }], opts));
+      const special = tokenizer.all_special_ids || [];
+      class Capture extends lib.LogitsProcessor {
+        _call(ids, logits) {
+          const s = step(logits, job.temp);
+          const cands = s.cands.map(([id, p]) => [tokenizer.decode([id]), p, id]);
+          if (!cands.some((c) => c[2] === s.chosen)) cands.push([tokenizer.decode([s.chosen]), s.p, s.chosen]);  // drawn outside the top five
+          if (s.chosen !== s.top) s.d[s.chosen] = s.d[s.top] + 1000;  // the model goes on with the drawn token
+          self.postMessage({ type: 'token', text: tokenizer.decode([s.chosen]), id: s.chosen, top: s.top, end: special.includes(s.chosen), cands });
+          return logits;
+        }
+      }
+      await model.generate({ ...enc, max_new_tokens: job.maxNew, do_sample: false, logits_processor: [new Capture()] });
+      self.postMessage({ type: 'done' });
+    }
+  } catch (e) {
+    self.postMessage({ type: 'error', message: String(e?.message || e) });
+  }
+};
+</script>
+
+<script type="module">
+const MODELS = [
+  { name: 'Qwen2.5-0.5B', repo: 'onnx-community/Qwen2.5-0.5B-Instruct', dtype: 'q4f16', size: '0.5 B', mb: 483 },
+  { name: 'Qwen3-0.6B', repo: 'onnx-community/Qwen3-0.6B-ONNX', dtype: 'q4f16', size: '0.6 B', mb: 570, think: false },
+  { name: 'SmolLM2-360M', repo: 'HuggingFaceTB/SmolLM2-360M-Instruct', dtype: 'q4f16', size: '360 M', mb: 273 },
+];
+const MAX_NEW = 40;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const show = (piece) => piece.replace(/\n/g, '\\n').replace(/ /g, '␣');  // visible spaces, as in the slides
+const pct = (p) => (p < 0.0005 ? '<0.1' : (p * 100).toFixed(1)) + '%';
+const sel = $('model'), get = $('get'), run = $('run'), status = $('status'), slider = $('temp');
+const said = $('said'), chips = $('chips'), cands = $('cands');
+
+MODELS.forEach((m, i) => sel.append(new Option(`${m.name} · ${m.size} · ${m.mb} MB`, i)));
+let cur = MODELS[0], worker = null, ready = false, busy = false, steps = [];
+
+const tv = () => (+slider.value).toFixed(1);
+slider.addEventListener('input', () => { $('tv').textContent = tv(); });
+const setStatus = (text, spin) => { status.replaceChildren(); if (spin) status.append(el('span', 'spinner')); status.append(text); };
+
+// Is the model already in the browser cache? (Transformers.js keeps its files in «transformers-cache»)
+const cached = async (m) => {
+  try { return !!(await (await caches.open('transformers-cache')).match(`https://huggingface.co/${m.repo}/resolve/main/onnx/model_${m.dtype}.onnx`)); }
+  catch (e) { return false; }
+};
+const buttons = (inCache) => {
+  get.disabled = ready || busy;
+  get.textContent = ready ? '✓ Model ready' : inCache ? '⤓ Load model (in cache)' : `⤓ Download model · ${cur.mb} MB`;
+  run.disabled = !ready || busy;
+  sel.disabled = busy;
+};
+const clear = () => { said.textContent = ''; chips.textContent = ''; cands.replaceChildren(el('p', 'empty', 'Click a token to see its candidates.')); steps = []; };
+
+sel.addEventListener('change', async () => {
+  cur = MODELS[+sel.value];
+  worker?.terminate();  // frees the memory of the previous model
+  worker = null; ready = false;
+  clear(); setStatus('');
+  buttons(await cached(cur));
+});
+
+const select = (k) => {
+  chips.querySelectorAll('span').forEach((c, j) => c.classList.toggle('on', j === k));
+  said.querySelectorAll('span').forEach((c, j) => c.classList.toggle('on', j === k));
+  const s = steps[k];
+  const head = s.t > 0 ? `Step ${k + 1} · temperature ${s.t.toFixed(1)}` : `Step ${k + 1}: the candidates`;
+  cands.replaceChildren(el('h3', '', head), ...s.cands.map(([text, p, id]) => {
+    const row = el('div', id === s.id ? 'c chosen' : 'c');
+    const track = el('span', 'track'), fill = el('span', 'fill');
+    fill.style.width = `${Math.max(p * 100, 0.5)}%`;
+    track.append(fill);
+    row.append(el('code', '', show(text)), track, el('span', 'p', pct(p)));
+    return row;
+  }));
+};
+
+get.addEventListener('click', () => {
+  busy = true; buttons(false);
+  const started = Date.now();
+  let done = 0;
+  const tick = () => setStatus(`Loading the model: ${Math.round(done / 1e6)} / ${cur.mb} MB · ${Math.round((Date.now() - started) / 1000)}s`, true);
+  tick();
+  const timer = setInterval(tick, 500);
+  const src = new Blob([document.getElementById('worker-src').textContent], { type: 'text/javascript' });
+  worker = new Worker(URL.createObjectURL(src), { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    if (data.type === 'progress') { done = Math.max(done, data.loaded); return; }
+    if (data.type === 'token') return onToken(data);
+    if (data.type === 'ready') { clearInterval(timer); ready = true; busy = false; setStatus('Model ready: press Answer'); buttons(true); return; }
+    if (data.type === 'done') { busy = false; setStatus(`${steps.length} tokens · ${Math.round((Date.now() - runStart) / 1000)}s · click a token for its candidates`); buttons(true); return; }
+    if (data.type === 'error') {
+      clearInterval(timer); busy = false;
+      if (!ready) { worker.terminate(); worker = null; }
+      setStatus(`Error: ${data.message}`); buttons(false);
+    }
+  };
+  worker.postMessage({ type: 'load', repo: cur.repo, dtype: cur.dtype });
+});
+
+let runStart = 0, runTemp = 1;
+const onToken = (data) => {
+  const k = steps.length;
+  steps.push({ cands: data.cands, id: data.id, t: runTemp });
+  const cls = [data.end ? 'end' : '', data.id !== data.top ? 'drawn' : ''].join(' ').trim();
+  const chip = el('span', cls);
+  chip.append(el('b', '', show(data.text)), el('i', '', String(data.id)));
+  chip.addEventListener('click', () => select(k));
+  chips.append(chip);
+  // In the sentence the same token with its real text (double newlines reduced to one), empty for the end token
+  let piece = data.end ? '' : data.text.replace(/\n{2,}/g, '\n');
+  if (!said.textContent || said.textContent.endsWith('\n')) piece = piece.replace(/^\n+/, '');
+  const word = el('span', cls, piece);
+  word.addEventListener('click', () => select(k));
+  said.append(word);
+  chips.scrollTop = chips.scrollHeight;
+  said.scrollTop = said.scrollHeight;
+  select(k);
+  setStatus(`token ${steps.length} · ${Math.round((Date.now() - runStart) / 1000)}s`, true);
+};
+
+run.addEventListener('click', () => {
+  if (!ready) return;
+  busy = true; buttons(true);
+  clear();
+  runStart = Date.now(); runTemp = +slider.value;
+  setStatus('Thinking…', true);
+  worker.postMessage({ type: 'run', prompt: $('prompt').value.trim(), temp: runTemp, think: cur.think, maxNew: MAX_NEW });
+});
+
+cached(cur).then(buttons);
+</script>
+</body>
+</html>
